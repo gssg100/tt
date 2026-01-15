@@ -1,0 +1,170 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>사자성어 스피드 O/X 퀴즈</title>
+    <link href="https://fonts.googleapis.com/css2?family=Jua&display=swap" rel="stylesheet">
+    <style>
+        body { text-align: center; font-family: 'Jua', sans-serif; background-color: #E8F5E9; margin: 0; padding: 20px; }
+        .game-box { background: white; max-width: 500px; margin: 0 auto; border-radius: 20px; padding: 20px; border: 4px solid #4DB6AC; box-shadow: 0 10px 20px rgba(0,0,0,0.1); }
+        
+        /* 입력창 스타일 */
+        input { font-size: 20px; padding: 10px; border-radius: 10px; border: 2px solid #ddd; margin-bottom: 10px; font-family: 'Jua'; text-align: center; width: 80%; }
+        
+        /* 웹캠 박스 */
+        #webcam-container { position: relative; width: 100%; border-radius: 15px; overflow: hidden; background: black; margin: 0 auto; border: 3px solid #333; }
+        
+        /* 카운트다운 */
+        #timer-overlay { position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); font-size: 100px; color: #FFEB3B; text-shadow: 4px 4px 10px rgba(0,0,0,0.8); display: none; pointer-events: none; }
+        
+        /* 결과 메시지 */
+        .correct { color: #1976D2; } .wrong { color: #D32F2F; }
+        
+        /* 버튼 */
+        button { background-color: #009688; color: white; border: none; padding: 15px 30px; font-size: 22px; border-radius: 50px; cursor: pointer; margin-top: 10px; font-family: 'Jua'; box-shadow: 0 4px 0 #00695C; }
+        button:active { transform: translateY(4px); box-shadow: none; }
+    </style>
+</head>
+<body>
+
+    <div class="game-box" id="login-screen">
+        <h1 style="color:#2E7D32;">🦁 사자성어 퀴즈</h1>
+        <p style="font-size:18px;">이름을 입력하고 도전하세요!</p>
+        <input type="text" id="username" placeholder="예: 백지수"><br>
+        <button onclick="startGame()">게임 시작 ▶</button>
+    </div>
+
+    <div class="game-box" id="game-screen" style="display:none;">
+        <h1 style="color:#2E7D32;">🦁 문제 풀기</h1>
+        <p id="status-msg" style="color:#666;">3초 뒤 정답 포즈를 취하세요!</p>
+        
+        <div id="webcam-container">
+            <div id="timer-overlay">3</div>
+        </div>
+
+        <div id="question-box" style="font-size:26px; margin:20px 0; background:#F1F8E9; padding:15px; border-radius:10px; min-height:60px; display:flex; align-items:center; justify-content:center;">로딩 중...</div>
+        <div id="result-area" style="font-size:32px; font-weight:bold; height:50px;"></div>
+    </div>
+
+    <script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@latest/dist/tf.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@teachablemachine/image@latest/dist/teachablemachine-image.min.js"></script>
+
+    <script type="text/javascript">
+        // ✅ 지수 티처블 머신 모델
+        const URL = "https://teachablemachine.withgoogle.com/models/0-DHo9maw/";
+        
+        // 🔥 [최종 수정 완료] 지수가 준 '최종 배포 주소'를 넣었어!
+        // 이 주소가 데이터를 받기도 하고, 접속하면 대시보드도 보여줘!
+        const SHEET_WEBAPP_URL = "https://script.google.com/macros/s/AKfycbw__rqJBSOCuLes_FXHjIWWGSVFpsXhZisJnKhXL3dRvtx97a4zHN23ig-wGeO5sYLLAw/exec";
+
+        // 퀴즈 데이터
+        const quizData = [
+            { q: "Q1. [유비무환]<br>비가 내리면 환자가 없다는 뜻이다?", a: "X" }, 
+            { q: "Q2. [금시초문]<br>이제야 비로소 처음 들었다는 뜻이다?", a: "O" },
+            { q: "Q3. [동문서답]<br>동쪽을 묻는데 서쪽을 답한다는 뜻이다?", a: "O" },
+            { q: "Q4. [오비이락]<br>다섯 번 날면 배가 떨어진다는 뜻이다?", a: "X" },
+            { q: "Q5. [대기만성]<br>큰 그릇은 늦게 이루어진다는 뜻이다?", a: "O" }
+        ];
+
+        let model, webcam, maxPredictions, userName = "";
+        let currentIdx = 0, score = 0;
+
+        async function startGame() {
+            userName = document.getElementById("username").value;
+            if(!userName) { alert("이름을 입력해주세요!"); return; }
+
+            document.getElementById("login-screen").style.display = "none";
+            document.getElementById("game-screen").style.display = "block";
+            
+            // 모델 로딩
+            const modelURL = URL + "model.json";
+            const metadataURL = URL + "metadata.json";
+            model = await tmImage.load(modelURL, metadataURL);
+            maxPredictions = model.getTotalClasses();
+            
+            const flip = true; 
+            webcam = new tmImage.Webcam(300, 300, flip); 
+            await webcam.setup(); await webcam.play();
+            window.requestAnimationFrame(loop);
+            document.getElementById("webcam-container").appendChild(webcam.canvas);
+            document.getElementById("webcam-container").appendChild(document.getElementById("timer-overlay"));
+            
+            nextQuestion();
+        }
+
+        async function loop() { webcam.update(); window.requestAnimationFrame(loop); }
+
+        function nextQuestion() {
+            if (currentIdx >= quizData.length) {
+                // 게임 종료 -> 점수 전송
+                document.getElementById("question-box").innerHTML = `🎉 퀴즈 끝!<br>당신의 점수는 <b>${score}점</b>입니다.`;
+                document.getElementById("result-area").innerText = "기록 전송 중...";
+                
+                // 구글 시트로 데이터 전송 (이름, 점수, 상세내용)
+                sendToSheet(userName, score, `${score}점 (${currentIdx}문제)`);
+                return;
+            }
+
+            document.getElementById("result-area").innerText = "";
+            document.getElementById("question-box").innerHTML = quizData[currentIdx].q;
+            setTimeout(startCountdown, 2500);
+        }
+
+        function startCountdown() {
+            let count = 3;
+            const timer = document.getElementById("timer-overlay");
+            timer.style.display = "block"; timer.innerText = count;
+            
+            const interval = setInterval(() => {
+                count--;
+                if(count > 0) timer.innerText = count;
+                else {
+                    clearInterval(interval);
+                    timer.innerText = "찰칵!";
+                    checkAnswer();
+                    setTimeout(() => { timer.style.display = "none"; }, 1000);
+                }
+            }, 1000);
+        }
+
+        async function checkAnswer() {
+            const prediction = await model.predict(webcam.canvas);
+            let userPose = "", maxProb = 0;
+            
+            for (let i = 0; i < maxPredictions; i++) {
+                if (prediction[i].probability > maxProb) {
+                    maxProb = prediction[i].probability;
+                    userPose = prediction[i].className;
+                }
+            }
+            
+            const isCorrect = userPose.toUpperCase().includes(quizData[currentIdx].a);
+            const resDiv = document.getElementById("result-area");
+            
+            if (isCorrect) {
+                resDiv.innerHTML = "<span class='correct'>⭕ 정답! (+20점)</span>";
+                score += 20; 
+            } else {
+                resDiv.innerHTML = `<span class='wrong'>❌ 땡!</span>`;
+            }
+            currentIdx++;
+            setTimeout(nextQuestion, 3000);
+        }
+
+        function sendToSheet(name, finalScore, detail) {
+            // 여기가 핵심! 네가 준 앱스 스크립트 주소로 데이터를 쏨
+            fetch(SHEET_WEBAPP_URL, {
+                method: "POST",
+                body: new URLSearchParams({
+                    "name": name,
+                    "score": finalScore,
+                    "message": detail
+                })
+            }).then(() => {
+                document.getElementById("result-area").innerText = "✅ 랭킹 등록 완료!";
+            });
+        }
+    </script>
+</body>
+</html>
